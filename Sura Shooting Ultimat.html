@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sura Shooting Ultimate</title>
+<style>
+:root {
+  --bg:#0a101f; --panel:#0f1724; --accent:#ff6b6b; --muted:#9aa0b4;
+  --power:#6bf34b; --boss:#ff3f3f; --laser:#0ff; --shield:#6b6bff; --double:#ffd700;
+}
+body, html {margin:0;padding:0;height:100%;font-family:Segoe UI, Roboto, Arial;background:var(--bg);color:white;}
+.center {display:flex;justify-content:center;align-items:center;height:100%;flex-direction:column;gap:10px;}
+.card {background:var(--panel);padding:20px;border-radius:10px;width:400px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,0.5);}
+input[type=text] {padding:8px;width:90%;border-radius:6px;border:1px solid #444;background:transparent;color:white;}
+button {padding:8px 12px;border:none;border-radius:6px;background:var(--accent);color:white;cursor:pointer;font-weight:bold;}
+button:disabled {opacity:0.4;cursor:not-allowed;}
+#gameContainer {display:none;position:relative;width:100%;height:100%;justify-content:center;align-items:center;}
+canvas {background:#07101a;border:4px solid rgba(255,255,255,0.03);border-radius:8px;}
+.hud {position:absolute;top:10px;left:10px;background:rgba(0,0,0,0.3);padding:8px 12px;border-radius:6px;}
+.rightHud {position:absolute;top:10px;right:10px;background:rgba(0,0,0,0.3);padding:8px 12px;border-radius:6px;}
+#powerBar {position:absolute;bottom:10px;left:50%;transform:translateX(-50%);width:300px;height:20px;background:#222;border-radius:10px;overflow:hidden;}
+#powerFill {width:0%;height:100%;background:var(--power);}
+#bossHealth {position:absolute;top:50px;left:50%;transform:translateX(-50%);width:400px;height:25px;background:#222;border-radius:12px;overflow:hidden;display:none;}
+#bossFill {width:100%;height:100%;background:var(--boss);}
+.playerNameTag {position:absolute;color:#fff;font-size:14px;font-weight:bold;text-shadow:0 0 5px #000;}
+</style>
+</head>
+<body>
+
+<!-- Start Scene -->
+<div id="startScene" class="center">
+  <div class="card">
+    <h2>Sura Shooting Ultimate</h2>
+    <input id="nameInput" placeholder="Enter your name" maxlength="15">
+    <div style="margin-top:10px;"><button id="enterBtn" disabled>Enter Lobby</button></div>
+    <p style="font-size:12px;margin-top:8px;">Controls: W/A/S/D move, Space jump, Mouse aim, LMB shoot, RMB power-up</p>
+  </div>
+</div>
+
+<!-- Lobby Scene -->
+<div id="lobbyScene" class="center" style="display:none;">
+  <div class="card">
+    <h3>Lobby</h3>
+    <p id="playerNameLabel"></p>
+    <p>Simulated Multiplayer:</p>
+    <ul id="simPlayers" style="text-align:left;list-style:none;padding-left:0;"></ul>
+    <div style="margin-top:10px;">
+      <button id="startGameBtn">Start Game</button>
+      <button id="backBtn">Back</button>
+    </div>
+  </div>
+</div>
+
+<!-- Game Container -->
+<div id="gameContainer">
+  <canvas id="gameCanvas" width="960" height="600" tabindex="0"></canvas>
+  <div class="hud" id="hud">
+    <div id="hudName">Name: ---</div>
+    <div id="hudScore">Score: 0</div>
+    <div id="hudHealth">Health: 100</div>
+  </div>
+  <div class="rightHud" id="bonusHud">Enemies: 0</div>
+  <div id="powerBar"><div id="powerFill"></div></div>
+  <div id="bossHealth"><div id="bossFill"></div></div>
+</div>
+
+<!-- Game Over Scene -->
+<div id="gameOverScene" class="center" style="display:none;">
+  <div class="card">
+    <h3>Game Over</h3>
+    <p id="finalScore"></p>
+    <div style="margin-top:10px;">
+      <button id="retryBtn">Retry</button>
+      <button id="toLobbyBtn">Back to Lobby</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// --- Variables ---
+const startScene = document.getElementById('startScene');
+const lobbyScene = document.getElementById('lobbyScene');
+const gameContainer = document.getElementById('gameContainer');
+const gameOverScene = document.getElementById('gameOverScene');
+const nameInput = document.getElementById('nameInput');
+const enterBtn = document.getElementById('enterBtn');
+const playerNameLabel = document.getElementById('playerNameLabel');
+const simPlayersList = document.getElementById('simPlayers');
+const startGameBtn = document.getElementById('startGameBtn');
+const backBtn = document.getElementById('backBtn');
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const hudName = document.getElementById('hudName');
+const hudScore = document.getElementById('hudScore');
+const hudHealth = document.getElementById('hudHealth');
+const bonusHud = document.getElementById('bonusHud');
+const powerFill = document.getElementById('powerFill');
+const bossHealthDiv = document.getElementById('bossHealth');
+const bossFill = document.getElementById('bossFill');
+const finalScore = document.getElementById('finalScore');
+const retryBtn = document.getElementById('retryBtn');
+const toLobbyBtn = document.getElementById('toLobbyBtn');
+
+let playerName='', keys={}, mouse={x:0,y:0,down:false,right:false};
+let bullets=[], enemies=[], particles=[], bonusRound=false;
+let powerPoints=0, powerReady=false, boss=null, bossActive=false, killCount=0;
+let powerActive={laser:false,shield:false,double:false};
+const player={x:480,y:520,vx:0,vy:0,w:28,h:36,speed:3.5,grounded:true,jumpPower:-14,dir:0};
+let gameState={running:false,score:0,health:100,enemyTimer:0,spawnInterval:1400,lastShot:0,shotCooldown:160};
+const simulatedPlayers=["Bot_Alice","Bot_Bob","Bot_Carol","Bot_Dave"];
+let powerUpDrops=[];
+
+// --- Lobby & Start ---
+nameInput.addEventListener('input', ()=>{enterBtn.disabled=nameInput.value.trim()==='';});
+enterBtn.addEventListener('click', ()=>{
+  playerName=nameInput.value.trim();
+  startScene.style.display='none'; lobbyScene.style.display='flex';
+  playerNameLabel.textContent=`Player: ${playerName}`;
+  simPlayersList.innerHTML=simulatedPlayers.map(p=>`<li>${p}</li>`).join('');
+});
+backBtn.addEventListener('click', ()=>{lobbyScene.style.display='none'; startScene.style.display='flex';});
+startGameBtn.addEventListener('click', ()=>{startGame();});
+
+// --- Input ---
+document.addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;});
+document.addEventListener('keyup',e=>{keys[e.key.toLowerCase()]=false;});
+canvas.addEventListener('mousemove',e=>{const r=canvas.getBoundingClientRect();mouse.x=e.clientX-r.left;mouse.y=e.clientY-r.top;});
+canvas.addEventListener('mousedown',e=>{
+  if(e.button===0) mouse.down=true;
+  if(e.button===2 && powerReady) activatePower();
+});
+canvas.addEventListener('mouseup',e=>{if(e.button===0) mouse.down=false;});
+canvas.addEventListener('contextmenu',e=>e.preventDefault());
+canvas.addEventListener('mouseleave',()=>mouse.down=false);
+
+// --- Utils ---
+function clamp(v,a,b){return Math.max(a,Math.min(b,v));}
+function dist(ax,ay,bx,by){const dx=ax-bx,dy=ay-by;return Math.sqrt(dx*dx+dy*dy);}
+function angleBetween(ax,ay,bx,by){return Math.atan2(by-ay,bx-ax);}
+function randomChoice(arr){return arr[Math.floor(Math.random()*arr.length)];}
+
+// --- Spawn enemies ---
+function spawnEnemy(){
+  if(bossActive) return;
+  const types=[{type:'red',hp:3,speed:0.6,color:'#ff3f3f'},{type:'yellow',hp:1,speed:2.2,color:'#ffd27a'},{type:'green',hp:2,speed:1.3,color:'#6bff6b'}];
+  const choice=randomChoice(types);
+  const side=Math.random()<0.5?"x":"y"; let x,y;
+  if(side==="x"){x=Math.random()<0.5?-30:canvas.width+30;y=Math.random()*480+40;}
+  else{x=Math.random()*880+40;y=-30;}
+  enemies.push({x,y,r:16,type:choice.type,hp:choice.hp,speed:choice.speed,color:choice.color});
+}
+
+// --- Shooting ---
+function tryShoot(){
+  const now=performance.now();
+  if(now-gameState.lastShot<gameState.shotCooldown) return;
+  gameState.lastShot=now;
+  const ang=angleBetween(player.x,player.y-18,mouse.x,mouse.y);
+  bullets.push({x:player.x+Math.cos(ang)*24, y:player.y-18+Math.sin(ang)*24, vx:Math.cos(ang)*9, vy:Math.sin(ang)*9, r:4, born:now, type:powerActive.laser?'laser':'normal'});
+}
+
+// --- Power-up activation ---
+function activatePower(){
+  powerReady=false; powerPoints=0; powerFill.style.width='0%';
+  const radius=200;
+  for(let i=enemies.length-1;i>=0;i--){
+    if(dist(enemies[i].x,enemies[i].y,player.x,player.y)<radius){
+      createParticles(enemies[i].x,enemies[i].y,enemies[i].color,10); enemies.splice(i,1);
+      gameState.score+=10; killCount++; checkBonusRound();
+    }
+  }
+}
+
+// --- Particles ---
+function createParticles(x,y,color,count){
+  for(let i=0;i<count;i++){
+    const ang=Math.random()*Math.PI*2;
+    const s=Math.random()*3+1;
+    particles.push({x,y,vx:Math.cos(ang)*s,vy:Math.sin(ang)*s-1.5,life:600+Math.random()*400,color});
+  }
+}
+
+// --- Boss ---
+function spawnBoss(){
+  bossActive=true;
+  boss={x:480,y:-50,r:60,hp:500,maxHp:500,color:'#ff00ff',name:'SuraKing'};
+  bossHealthDiv.style.display='block'; bossFill.style.width='100%';
+}
+
+// --- Power-up drops ---
+function maybeDropPower(x,y){
+  if(Math.random()<0.25){
+    const types=['laser','shield','double'];
+    powerUpDrops.push({x,y,r:12,type:randomChoice(types),glow:true});
+  }
+}
+
+// --- Update ---
+function update(dt){
+  // Player move
+  let moveX=0; if(keys['a']||keys['arrowleft']) moveX-=1; if(keys['d']||keys['arrowright']) moveX+=1;
+  player.vx=moveX*player.speed; player.x+=player.vx;
+  if((keys['w']||keys['arrowup']||keys[' ']) && player.grounded){player.vy=player.jumpPower;player.grounded=false;}
+  player.vy+=0.9*(dt/16); player.y+=player.vy;
+  if(player.y>=520){player.y=520;player.vy=0;player.grounded=true;}
+  player.x=clamp(player.x,20,940); player.dir=angleBetween(player.x,player.y-18,mouse.x,mouse.y);
+  if(mouse.down) tryShoot();
+
+  // Bullets
+  const now=performance.now();
+  bullets=bullets.filter(b=>now-b.born<2200);
+  bullets.forEach(b=>{b.x+=b.vx;b.y+=b.vy;});
+
+  // Enemy spawn
+  gameState.enemyTimer+=dt;
+  if(gameState.enemyTimer>=gameState.spawnInterval){gameState.enemyTimer=0; spawnEnemy(); if(bonusRound) gameState.enemyTimer-=200;}
+
+  // Enemies
+  enemies.forEach(en=>{const ang=angleBetween(en.x,en.y,player.x,player.y-18); en.x+=Math.cos(ang)*en.speed*(dt/16); en.y+=Math.sin(ang)*en.speed*(dt/16);});
+
+  // Bullets vs Enemies
+  for(let i=enemies.length-1;i>=0;i--){
+    const en=enemies[i];
+    for(let j=bullets.length-1;j>=0;j--){
+      const b=bullets[j];
+      if(dist(en.x,en.y,b.x,b.y)<en.r+b.r){
+        bullets.splice(j,1); en.hp-=1; createParticles(b.x,b.y,'#ffd27a',6);
+        if(en.hp<=0){createParticles(en.x,en.y,en.color,12); maybeDropPower(en.x,en.y); enemies.splice(i,1);
+          gameState.score+=10; killCount++; powerPoints++; if(powerPoints>=50) powerReady=true; checkBonusRound();}
+        break;
+      }
+    }
+  }
+
+  // Boss logic
+  if(gameState.score>=1000 && !bossActive) spawnBoss();
+  if(bossActive && boss){
+    const ang=angleBetween(boss.x,boss.y,player.x,player.y-18); boss.x+=Math.cos(ang)*0.6*(dt/16); boss.y+=Math.sin(ang)*0.6*(dt/16);
+    for(let j=bullets.length-1;j>=0;j--){const b=bullets[j]; if(dist(boss.x,boss.y,b.x,b.y)<boss.r+b.r){bullets.splice(j,1); boss.hp-=1; createParticles(b.x,b.y,'#ff00ff',6);
+      if(boss.hp<=0){createParticles(boss.x,boss.y,'#ff00ff',25); boss=null; bossActive=false; bossHealthDiv.style.display='none';} break;}}
+  }
+
+  // Power-up collection
+  for(let i=powerUpDrops.length-1;i>=0;i--){
+    const p=powerUpDrops[i];
+    if(dist(p.x,p.y,player.x,player.y)<20){
+      powerUpDrops.splice(i,1); powerActive[p.type]=true;
+      if(p.type==='laser') setTimeout(()=>powerActive.laser=false,5000);
+      if(p.type==='shield') setTimeout(()=>powerActive.shield=false,5000);
+      if(p.type==='double') setTimeout(()=>powerActive.double=false,10000);
+    }
+  }
+
+  // Enemies vs Player
+  for(let i=enemies.length-1;i>=0;i--){
+    const en=enemies[i];
+    if(dist(en.x,en.y,player.x,player.y-18)<en.r+16){
+      enemies.splice(i,1);
+      if(!powerActive.shield){gameState.health-=12; createParticles(player.x,player.y-18,'#ff3f3f',12);}
+      if(gameState.health<=0) gameOver();
+    }
+  }
+
+  // HUD
+  hudScore.textContent=`Score: ${gameState.score}`; hudHealth.textContent=`Health: ${gameState.health}`;
+  hudName.textContent=`Name: ${playerName}`;
+  bonusHud.textContent=`Enemies: ${enemies.length}`+(bonusRound?' ⚡ Bonus Round':'');
+  powerFill.style.width=`${Math.min(powerPoints/50*100,100)}%`;
+  if(bossActive && boss) bossFill.style.width=`${(boss.hp/boss.maxHp*100).toFixed(1)}%`;
+}
+
+// --- Draw ---
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle='#09131a'; ctx.fillRect(0,538,960,62);
+  bullets.forEach(b=>{ctx.fillStyle=b.type==='laser'?varColor('--laser'):'#ffe39f'; ctx.beginPath();ctx.arc(b.x,b.y,b.r,0,Math.PI*2);ctx.fill();});
+  enemies.forEach(en=>{ctx.shadowBlur=8;ctx.shadowColor=en.color; ctx.fillStyle=en.color; ctx.beginPath();ctx.arc(en.x,en.y,en.r,0,Math.PI*2);ctx.fill(); ctx.shadowBlur=0;});
+  if(bossActive && boss){ctx.shadowBlur=18;ctx.shadowColor=boss.color; ctx.fillStyle=boss.color; ctx.beginPath();ctx.arc(boss.x,boss.y,boss.r,0,Math.PI*2);ctx.fill(); ctx.shadowBlur=0;
+    ctx.fillStyle='#fff';ctx.font='16px Arial';ctx.textAlign='center'; ctx.fillText(boss.name,boss.x,boss.y-boss.r-8);}
+  // player
+  ctx.save();ctx.translate(player.x,player.y-18); ctx.rotate(player.dir);
+  ctx.fillStyle=powerActive.shield?'#85f7ff':'#85f7e0';
+  ctx.beginPath();ctx.moveTo(-12,12);ctx.lineTo(12,12);ctx.lineTo(0,-18);ctx.closePath();ctx.fill();
+  ctx.fillStyle=powerActive.laser?'#0ff':'#0b6bff'; ctx.fillRect(12,-4,10,6); ctx.restore();
+  // particles
+  particles=particles.filter(p=>p.life>0); particles.forEach(p=>{ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,3,3);p.x+=p.vx;p.y+=p.vy;p.vy+=0.15;p.life-=16;});
+  // Power-ups
+  powerUpDrops.forEach(p=>{ctx.shadowBlur=10;ctx.shadowColor=varColor('--'+p.type); ctx.fillStyle=varColor('--'+p.type); ctx.beginPath(); ctx.arc(p.x,p.y,p.r,0,Math.PI*2); ctx.fill(); ctx.shadowBlur=0;});
+  // crosshair
+  ctx.beginPath();ctx.strokeStyle='rgba(255,255,255,0.6)';ctx.moveTo(mouse.x-8,mouse.y);ctx.lineTo(mouse.x+8,mouse.y);
+  ctx.moveTo(mouse.x,mouse.y-8);ctx.lineTo(mouse.x,mouse.y+8);ctx.stroke();
+  ctx.fillStyle='#fff';ctx.font='14px Arial';ctx.textAlign='center'; ctx.fillText(playerName,player.x,player.y-28);
+}
+
+// --- Game loop ---
+let lastTime=0;
+function loop(t){const dt=Math.min(40,t-lastTime); lastTime=t; if(!gameState.running)return; update(dt); draw(); requestAnimationFrame(loop);}
+function startGame(){
+  player.x=480; player.y=520; player.vx=0; player.vy=0;
+  gameState={running:true,score:0,health:100,enemyTimer:0,spawnInterval:1400,lastShot:0,shotCooldown:160};
+  bullets=[]; enemies=[]; particles=[]; bonusRound=false; powerPoints=0; powerReady=false; boss=null; bossActive=false; killCount=0;
+  powerUpDrops=[]; powerActive={laser:false,shield:false,double:false};
+  hudName.textContent=`Name: ${playerName}`;
+  gameContainer.style.display='flex'; lobbyScene.style.display='none'; gameOverScene.style.display='none';
+  canvas.focus(); lastTime=performance.now(); requestAnimationFrame(loop);
+}
+function gameOver(){gameState.running=false; gameContainer.style.display='none'; gameOverScene.style.display='flex'; finalScore.textContent=`${playerName}, your score: ${gameState.score}`;}
+retryBtn.addEventListener('click',()=>startGame());
+toLobbyBtn.addEventListener('click',()=>{gameOverScene.style.display='none'; lobbyScene.style.display='flex';});
+canvas.addEventListener('click',()=>canvas.focus());
+document.addEventListener('keydown',e=>{if(e.key==='Enter'){if(startScene.style.display!=='none'&&!enterBtn.disabled){enterBtn.click();}else if(lobbyScene.style.display!=='none'){startGameBtn.click();}}});
+
+function varColor(name){return getComputedStyle(document.documentElement).getPropertyValue(name);}
+function checkBonusRound(){if(gameState.score%500===0) bonusRound=true;}
+</script>
+</body>
+</html>
+
